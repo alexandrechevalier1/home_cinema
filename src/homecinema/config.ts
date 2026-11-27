@@ -19,6 +19,37 @@ export const HOSTS = {
 /** Le SL-12 voit K-Touch comme un clavier K-NET n°11 : on envoie « bouton n relâché ». */
 export const SL12_KEYPAD_ID = 11;
 
+/** Nombre de boutons du clavier virtuel SL-12 */
+export const SL12_BUTTON_COUNT = 12;
+
+/**
+ * Rôle des boutons SL-12, déduit des scénarios K-Touch : NON VÉRIFIÉ.
+ * En particulier, rien ne dit si 5/6 pilotent l'écran et 7/8 le lift, ou l'inverse.
+ * Pour vérifier : page Maintenance → « Boutons SL-12 », appuyer sur chaque bouton et
+ * regarder ce qui bouge, puis corriger ici (la page Maintenance et le bouton 1.33 suivent ;
+ * les scénarios gardent leurs numéros K-Touch).
+ */
+export const SL12 = {
+  projectorOn: 9,
+  projectorOff: 2,
+  liftDown: 7,
+  liftUp: 8,
+  screenDown: 5,
+  screenUp: 6,
+  format133: 4,
+} as const;
+export type Sl12Action = keyof typeof SL12;
+
+export const SL12_LABELS: Record<Sl12Action, string> = {
+  projectorOn: 'Projecteur ON',
+  projectorOff: 'Projecteur OFF',
+  liftDown: 'Lift ↓',
+  liftUp: 'Lift ↑',
+  screenDown: 'Écran ↓',
+  screenUp: 'Écran ↑',
+  format133: 'Format 1.33',
+};
+
 /** Entrées de l'ampli */
 export const INPUTS = {
   bluray: 'AV1', // Sony (films et CD)
@@ -58,6 +89,7 @@ export const ORANGE = {
   '5': 517, '6': 518, '7': 519, '8': 520, '9': 521,
   up: 103, down: 108, left: 105, right: 106, ok: 352,
   chUp: 402, chDown: 403,
+  power: 116, // pas relevé dans K-Touch : code standard des décodeurs Orange (marche / veille)
 } as const;
 export type OrangeKey = keyof typeof ORANGE;
 
@@ -92,8 +124,7 @@ const btn = (...n: number[]): Step[] => n.map((button) => ({ kind: 'sl12', butto
  * Scénarios = séquences K-Touch + corrections :
  *  - l'ampli est allumé explicitement (K-Touch ne le faisait jamais → panne)
  *  - les boutons SL-12 sont espacés (cf. SL12_GAP_MS)
- * Hypothèses (non vérifiées) : 9 = projecteur ON, 5/7 = descente écran/lift,
- * 6/8 = remontée, 2 = projecteur OFF, 4 = format 1.33, 1 = ?
+ * Rôle supposé de chaque bouton : voir SL12 plus haut (1 = ?).
  */
 export const SCENES: Record<SceneId, { label: string; steps: Step[]; remote?: Remote }> = {
   appletv: { label: 'Apple TV', remote: 'appletv', steps: [yOn, input(INPUTS.appletv), ...btn(9, 1, 5, 7)] },

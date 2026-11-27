@@ -26,6 +26,19 @@ export const yamaha = {
   fm: (freq: string) => ynca.send(`@TUN:FMFREQ=${freq}`),
   seekUp: () => ynca.send('@TUN:FMFREQ=Auto Up'),
   seekDown: () => ynca.send('@TUN:FMFREQ=Auto Down'),
+  /** Pose une question (« @MAIN:PWR ») et renvoie la réponse (« On »), ou null si l'ampli ne répond pas. */
+  ask: (what: string, timeoutMs = 3000) =>
+    new Promise<string | null>((resolve) => {
+      const prefix = `${what}=`;
+      const done = (value: string | null) => {
+        clearTimeout(timer);
+        unsub();
+        resolve(value);
+      };
+      const unsub = ynca.onLine((l) => { if (l.startsWith(prefix)) done(l.slice(prefix.length)); });
+      const timer = setTimeout(() => done(null), timeoutMs);
+      ynca.send(`${what}=?`).catch(() => done(null));
+    }),
   /** Abonnement aux retours (volume, entrée, état…) */
   onUpdate: (cb: (line: string) => void) => ynca.onLine(cb),
   disconnect: () => ynca.close(),
@@ -72,9 +85,21 @@ export const sony = {
   },
 };
 
+const orangeBase = `http://${HOSTS.orange.host}:${HOSTS.orange.port}/remoteControl/cmd`;
+
 export const orange = {
-  key: (k: OrangeKey) =>
-    http(`http://${HOSTS.orange.host}:${HOSTS.orange.port}/remoteControl/cmd?operation=01&key=${ORANGE[k]}&mode=0`),
+  key: (k: OrangeKey) => http(`${orangeBase}?operation=01&key=${ORANGE[k]}&mode=0`),
+
+  /**
+   * État du décodeur (requête « operation=10 » de l'API Orange, pas relevée dans K-Touch).
+   * 'on' ou 'standby', null si la réponse n'a pas la forme attendue ; lève une erreur s'il est injoignable.
+   */
+  status: async (): Promise<'on' | 'standby' | null> => {
+    const r = await http(`${orangeBase}?operation=10`, {}, 2000);
+    const state = await r.json().then((j) => j?.result?.data?.activeStandbyState, () => undefined);
+    return state === '0' ? 'on' : state === '1' ? 'standby' : null;
+  },
+
   /** Tape un numéro de chaîne (ex. « 12 ») */
   channel: async (num: string) => {
     for (const d of num) {

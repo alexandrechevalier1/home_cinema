@@ -1,14 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { RADIOS, SCENES, type Remote, type SceneId, type SonyKey, type OrangeKey } from './config';
+import { AppState, StyleSheet, Text, View } from 'react-native';
+import { RADIOS, SCENES, SL12, type Remote, type SceneId, type SonyKey, type OrangeKey } from './config';
 import { orange, sl12, sony, yamaha } from './devices';
 import { runScene } from './scenes';
+import { Button, ListRow, Row, Screen, Section, type IconName } from '../ui/components';
+import { I } from '../ui/icons';
+import { type, useTheme } from '../ui/theme';
 
 const ACTIVITIES: SceneId[] = ['film', 'tv', 'appletv', 'radio', 'cd'];
 
-export default function HomeCinemaScreen() {
+const ACTIVITY_ICONS: Record<SceneId, IconName> = {
+  film: I.film, tv: I.tv, appletv: I.appletv, radio: I.radio, cd: I.cd, off: I.power,
+};
+
+export default function HomeCinemaScreen({ onOpenMaintenance }: { onOpenMaintenance: () => void }) {
+  const t = useTheme();
   const [remote, setRemote] = useState<Remote | null>(null);
   const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState<SceneId | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const [volume, setVolume] = useState<string | null>(null);
 
@@ -29,9 +38,11 @@ export default function HomeCinemaScreen() {
 
   const start = async (id: SceneId) => {
     setBusy(true);
+    setRunning(id);
     setRemote(SCENES[id].remote ?? null);
     await runScene(id, push);
     setBusy(false);
+    setRunning(null);
   };
 
   /** Appui simple : n'affiche une erreur que si la commande échoue */
@@ -40,149 +51,195 @@ export default function HomeCinemaScreen() {
   };
 
   return (
-    <ScrollView contentContainerStyle={s.container}>
-      <Btn label="⏻  Tout éteindre" danger onPress={() => { start('off'); setRemote(null); }} disabled={busy} />
-
-      <View style={s.grid}>
-        {ACTIVITIES.map((id) => (
-          <Btn key={id} label={SCENES[id].label} style={s.tile} active={remote === SCENES[id].remote}
-               onPress={() => start(id)} disabled={busy} />
-        ))}
+    <Screen>
+      <View style={s.header}>
+        <Text accessibilityRole="header" style={[type.largeTitle, s.title, { color: t.label }]}>Home cinéma</Text>
+        <Button
+          label="Maintenance" icon={I.maintenance} iconOnly style={s.headerBtn}
+          hint="Commandes directes de chaque appareil" onPress={onOpenMaintenance}
+        />
+        <Button
+          label="Tout éteindre" icon={I.power} iconOnly destructive variant="tinted" style={s.headerBtn}
+          loading={running === 'off'} disabled={busy}
+          onPress={() => { start('off'); setRemote(null); }}
+        />
       </View>
 
-      <View style={s.row}>
-        <Btn label="Vol −" onPress={tap(yamaha.volDown)} />
-        <Btn label="Muet" onPress={tap(yamaha.muteToggle)} />
-        <Btn label="Vol +" onPress={tap(yamaha.volUp)} />
-      </View>
-      {volume && <Text style={s.muted}>Volume : {volume} dB</Text>}
+      <Section title="Activités">
+        <View style={s.grid}>
+          {ACTIVITIES.map((id) => (
+            <Button
+              key={id} label={SCENES[id].label} icon={ACTIVITY_ICONS[id]} vertical haptic="selection"
+              style={s.tile} selected={remote === SCENES[id].remote}
+              loading={running === id} disabled={busy}
+              onPress={() => start(id)}
+            />
+          ))}
+        </View>
+      </Section>
+
+      <Section title="Volume" footer={volume ? `Ampli : ${volume} dB` : undefined}>
+        <Row>
+          <Button label="Baisser le volume" icon={I.volDown} iconOnly onPress={tap(yamaha.volDown)} />
+          <Button label="Muet" icon={I.mute} onPress={tap(yamaha.muteToggle)} />
+          <Button label="Monter le volume" icon={I.volUp} iconOnly onPress={tap(yamaha.volUp)} />
+        </Row>
+      </Section>
 
       {(remote === 'bluray' || remote === 'cd') && <BlurayRemote full={remote === 'bluray'} tap={tap} />}
       {remote === 'tv' && <TvRemote tap={tap} />}
       {remote === 'radio' && <RadioRemote tap={tap} />}
       {remote === 'appletv' && (
-        <Text style={s.muted}>Utilise la télécommande de l'Apple TV (ou l'app Apple TV Remote de l'iPhone).</Text>
+        <Section title="Apple TV">
+          <Text style={[type.subheadline, { color: t.secondaryLabel }]}>
+            Utilise la télécommande de l’Apple TV (ou l’app Apple TV Remote de l’iPhone).
+          </Text>
+        </Section>
       )}
 
-      <View style={s.log}>
-        {log.map((l, i) => <Text key={i} style={[s.logLine, i > 0 && s.muted]}>{l}</Text>)}
-      </View>
+      <Section title="Journal">
+        {log.length === 0 ? (
+          <Text style={[type.subheadline, { color: t.secondaryLabel }]}>Aucune action pour l’instant.</Text>
+        ) : (
+          <View accessibilityLiveRegion="polite" style={s.log}>
+            {log.map((l, i) => (
+              <Text key={i} style={[i === 0 ? type.subheadline : type.footnote, { color: i === 0 ? t.label : t.secondaryLabel }]}>
+                {l}
+              </Text>
+            ))}
+          </View>
+        )}
+      </Section>
 
-      <Btn label="Tester la connexion" small onPress={async () => {
-        push((await sl12.ping()) ? 'SL-12 ✓' : 'SL-12 ✗ (injoignable)');
-        push((await sony.isAwake()) ? 'Blu-ray allumé' : 'Blu-ray en veille / injoignable');
-      }} />
-    </ScrollView>
+      <Button
+        label="Tester la connexion" icon={I.test} variant="plain" style={s.testBtn}
+        onPress={async () => {
+          push((await sl12.ping()) ? 'SL-12 ✓' : 'SL-12 ✗ (injoignable)');
+          push((await sony.isAwake()) ? 'Blu-ray allumé' : 'Blu-ray en veille / injoignable');
+        }}
+      />
+    </Screen>
   );
 }
 
 type Tap = (fn: () => Promise<unknown>) => () => void;
 
-function BlurayRemote({ full, tap }: { full: boolean; tap: Tap }) {
-  const k = (key: SonyKey) => tap(() => sony.key(key));
+/** Croix directionnelle avec OK au centre et quatre touches optionnelles dans les coins. */
+function DPad({ onUp, onDown, onLeft, onRight, onOk, corners = [] }: {
+  onUp: () => void; onDown: () => void; onLeft: () => void; onRight: () => void; onOk: () => void;
+  corners?: (React.ReactNode | undefined)[];
+}) {
+  const [tl, tr, bl, br] = corners;
+  const empty = <View style={s.cell} />;
   return (
-    <View style={s.panel}>
+    <View style={s.dpad}>
+      <Row>{tl ?? empty}<Button label="Haut" icon={I.up} iconOnly style={s.cell} onPress={onUp} />{tr ?? empty}</Row>
+      <Row>
+        <Button label="Gauche" icon={I.left} iconOnly style={s.cell} onPress={onLeft} />
+        <Button label="OK" variant="filled" style={s.cell} onPress={onOk} />
+        <Button label="Droite" icon={I.right} iconOnly style={s.cell} onPress={onRight} />
+      </Row>
+      <Row>{bl ?? empty}<Button label="Bas" icon={I.down} iconOnly style={s.cell} onPress={onDown} />{br ?? empty}</Row>
+    </View>
+  );
+}
+
+function BlurayRemote({ full, tap }: { full: boolean; tap: Tap }) {
+  const t = useTheme();
+  const k = (key: SonyKey) => tap(() => sony.key(key));
+  const colorKeys: [string, SonyKey, string][] = [
+    ['A', 'yellow', t.keys.yellow], ['B', 'blue', t.keys.blue], ['C', 'red', t.keys.red], ['D', 'green', t.keys.green],
+  ];
+  return (
+    <Section title={full ? 'Lecteur Blu-ray' : 'Lecteur CD'}>
       {full && (
         <>
-          <View style={s.row}>
-            <Btn label="Top menu" onPress={k('topMenu')} />
-            <Btn label="▲" onPress={k('up')} />
-            <Btn label="Pop-up" onPress={k('popupMenu')} />
-          </View>
-          <View style={s.row}>
-            <Btn label="◀" onPress={k('left')} />
-            <Btn label="OK" onPress={k('enter')} />
-            <Btn label="▶" onPress={k('right')} />
-          </View>
-          <View style={s.row}>
-            <Btn label="Sous-titres" onPress={k('subtitle')} />
-            <Btn label="▼" onPress={k('down')} />
-            <Btn label="Retour" onPress={k('return')} />
-          </View>
-          <View style={s.row}>
-            <Btn label="A" onPress={k('yellow')} />
-            <Btn label="B" onPress={k('blue')} />
-            <Btn label="C" onPress={k('red')} />
-            <Btn label="D" onPress={k('green')} />
-            <Btn label="1.33" onPress={tap(() => sl12.button(4))} />
-          </View>
-          <View style={s.row}>
-            <Btn label="⏪" onPress={k('rewind')} />
-            <Btn label="⏯" onPress={k('playPause')} />
-            <Btn label="⏩" onPress={k('forward')} />
-          </View>
+          <DPad
+            onUp={k('up')} onDown={k('down')} onLeft={k('left')} onRight={k('right')} onOk={k('enter')}
+            corners={[
+              <Button key="tm" label="Top menu" icon={I.topMenu} iconOnly variant="plain" style={s.cell} onPress={k('topMenu')} />,
+              <Button key="pu" label="Menu pop-up" icon={I.popup} iconOnly variant="plain" style={s.cell} onPress={k('popupMenu')} />,
+              <Button key="st" label="Sous-titres" icon={I.subtitle} iconOnly variant="plain" style={s.cell} onPress={k('subtitle')} />,
+              <Button key="rt" label="Retour" icon={I.back} iconOnly variant="plain" style={s.cell} onPress={k('return')} />,
+            ]}
+          />
+          <Row>
+            {colorKeys.map(([label, key, color]) => (
+              <Button key={key} label={label} onPress={k(key)}>
+                <View style={[s.colorDot, { backgroundColor: color }]} />
+              </Button>
+            ))}
+            <Button label="1.33" onPress={tap(() => sl12.button(SL12.format133))} />
+          </Row>
+          <Row>
+            <Button label="Retour rapide" icon={I.rewind} iconOnly onPress={k('rewind')} />
+            <Button label="Lecture / pause" icon={I.playPause} iconOnly variant="tinted" onPress={k('playPause')} />
+            <Button label="Avance rapide" icon={I.forward} iconOnly onPress={k('forward')} />
+          </Row>
         </>
       )}
-      <View style={s.row}>
-        <Btn label="⏮" onPress={k('previous')} />
-        {full && <Btn label="⏹" onPress={k('stop')} />}
-        <Btn label="⏭" onPress={k('next')} />
-      </View>
-    </View>
+      <Row>
+        <Button label="Piste précédente" icon={I.previous} iconOnly onPress={k('previous')} />
+        {full && <Button label="Stop" icon={I.stop} iconOnly onPress={k('stop')} />}
+        <Button label="Piste suivante" icon={I.next} iconOnly onPress={k('next')} />
+      </Row>
+    </Section>
   );
 }
 
 function TvRemote({ tap }: { tap: Tap }) {
   const k = (key: OrangeKey) => tap(() => orange.key(key));
-  const digits: OrangeKey[][] = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['0']];
+  const digits: OrangeKey[][] = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']];
   return (
-    <View style={s.panel}>
+    <Section title="Décodeur TV">
       {digits.map((r, i) => (
-        <View key={i} style={s.row}>{r.map((d) => <Btn key={d} label={d} onPress={k(d)} />)}</View>
+        <Row key={i}>{r.map((d) => <Button key={d} label={d} onPress={k(d)} />)}</Row>
       ))}
-      <View style={s.row}><Btn label="Ch +" onPress={k('chUp')} /><Btn label="▲" onPress={k('up')} /><Btn label="Ch −" onPress={k('chDown')} /></View>
-      <View style={s.row}><Btn label="◀" onPress={k('left')} /><Btn label="OK" onPress={k('ok')} /><Btn label="▶" onPress={k('right')} /></View>
-      <View style={s.row}><Btn label="▼" onPress={k('down')} /></View>
-    </View>
+      <Row>
+        <View style={s.spacer} />
+        <Button label="0" onPress={k('0')} />
+        <View style={s.spacer} />
+      </Row>
+      <Row>
+        <Button label="Chaîne −" icon={I.minus} onPress={k('chDown')} />
+        <Button label="Chaîne +" icon={I.plus} onPress={k('chUp')} />
+      </Row>
+      <DPad onUp={k('up')} onDown={k('down')} onLeft={k('left')} onRight={k('right')} onOk={k('ok')} />
+    </Section>
   );
 }
 
 function RadioRemote({ tap }: { tap: Tap }) {
   return (
-    <View style={s.panel}>
-      <View style={s.row}>
-        <Btn label="⏮ Recherche" onPress={tap(yamaha.seekDown)} />
-        <Btn label="Recherche ⏭" onPress={tap(yamaha.seekUp)} />
-      </View>
-      <View style={s.grid}>
-        {RADIOS.map((r) => (
-          <Btn key={r.freq} label={r.name} style={s.tile} onPress={tap(() => yamaha.fm(r.freq))} />
+    <>
+      <Section title="Radio FM">
+        <Row>
+          <Button label="Recherche −" icon={I.rewind} onPress={tap(yamaha.seekDown)} />
+          <Button label="Recherche +" icon={I.forward} onPress={tap(yamaha.seekUp)} />
+        </Row>
+      </Section>
+      <Section title="Stations" padded={false}>
+        {RADIOS.map((r, i) => (
+          <ListRow
+            key={r.freq} title={r.name} detail={`${r.freq.replace('.', ',')} MHz`}
+            last={i === RADIOS.length - 1} onPress={tap(() => yamaha.fm(r.freq))}
+          />
         ))}
-      </View>
-    </View>
-  );
-}
-
-function Btn(p: {
-  label: string; onPress: () => void; disabled?: boolean; active?: boolean;
-  danger?: boolean; small?: boolean; style?: object;
-}) {
-  return (
-    <Pressable
-      onPress={p.onPress}
-      disabled={p.disabled}
-      style={({ pressed }: { pressed: boolean }) => [
-        s.btn, p.style, p.active && s.btnActive, p.danger && s.btnDanger,
-        p.small && s.btnSmall, (pressed || p.disabled) && { opacity: 0.5 },
-      ]}
-    >
-      <Text style={s.btnText}>{p.label}</Text>
-    </Pressable>
+      </Section>
+    </>
   );
 }
 
 const s = StyleSheet.create({
-  container: { padding: 16, gap: 12, backgroundColor: '#15171a', flexGrow: 1 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  row: { flexDirection: 'row', gap: 8, justifyContent: 'center' },
-  panel: { gap: 8, padding: 12, borderRadius: 12, backgroundColor: '#1f2226' },
-  tile: { flexBasis: '31%', flexGrow: 1, paddingVertical: 22 },
-  btn: { flexGrow: 1, alignItems: 'center', paddingVertical: 14, paddingHorizontal: 10, borderRadius: 10, backgroundColor: '#2b2f35' },
-  btnActive: { backgroundColor: '#2f5d8a' },
-  btnDanger: { backgroundColor: '#7a2a2a' },
-  btnSmall: { paddingVertical: 8, flexGrow: 0, alignSelf: 'center' },
-  btnText: { color: '#f2f2f2', fontSize: 16, fontWeight: '600' },
-  muted: { color: '#8a9098', textAlign: 'center' },
-  log: { gap: 2, minHeight: 60 },
-  logLine: { color: '#cfd3d8', fontSize: 13 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  title: { flex: 1 },
+  headerBtn: { flexGrow: 0, flexBasis: 'auto', width: 50, height: 50, borderRadius: 25 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  tile: { flexBasis: '30%', minWidth: 96 },
+  dpad: { gap: 10 },
+  cell: { flexGrow: 1, flexBasis: 0, minHeight: 56 },
+  spacer: { flexGrow: 1, flexBasis: 0 },
+  colorDot: { width: 10, height: 10, borderRadius: 5 },
+  log: { gap: 4 },
+  testBtn: { flexGrow: 0, flexBasis: 'auto', alignSelf: 'center' },
 });

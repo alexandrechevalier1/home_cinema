@@ -92,7 +92,8 @@ export class YncaClient {
     if (this.socket) return Promise.resolve();
     if (this.connecting) return this.connecting;
     this.connecting = new Promise<void>((resolve, reject) => {
-      const s = TcpSocket.createConnection({ host: this.host, port: this.port }, async () => {
+      // sans délai max, un ampli débranché bloquerait la file d'attente de longues secondes
+      const s = TcpSocket.createConnection({ host: this.host, port: this.port, connectTimeout: 3000 }, async () => {
         this.socket = s;
         this.connecting = null;
         s.write('@SYS:MODELNAME=?\r\n'); // réveil
