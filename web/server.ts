@@ -223,7 +223,9 @@ async function serveStatic(res: ServerResponse, urlPath: string) {
 const DEVICE_NAMES: Record<string, string> = { sony: 'Blu-ray', orange: 'Décodeur', yamaha: 'Ampli', sl12: 'SL-12' };
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://x');
+  // une adresse illisible (ex. « // ») ne doit pas faire tomber tout le pont
+  const url = URL.parse(req.url ?? '/', 'http://x');
+  if (!url) return json(res, 400, { error: 'adresse invalide' });
   try {
     if (url.pathname.startsWith('/api/')) {
       await api(req, res, url.pathname.slice(5).split('/').map(decodeURIComponent));
