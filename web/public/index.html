@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Home cinéma</title>
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Home cinéma">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="preload" href="icons.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="app" class="content" aria-busy="true">
+    <header class="header">
+      <h1 class="large-title">Home cinéma</h1>
+      <button id="off" class="btn tinted destructive round" aria-label="Tout éteindre" disabled>
+        <span class="i" aria-hidden="true">power_settings_new</span>
+      </button>
+    </header>
+
+    <p id="offline" class="banner" role="status" hidden>Connexion au boîtier perdue… nouvelle tentative en cours.</p>
+
+    <section id="login" class="section" hidden>
+      <h2 class="section-header">Code d'accès</h2>
+      <form id="login-form" class="card padded">
+        <label for="token" class="subheadline secondary">Saisis le code défini sur le boîtier (HC_TOKEN).</label>
+        <input id="token" type="password" autocomplete="current-password" required>
+        <button class="btn filled" type="submit"><span class="i" aria-hidden="true">lock</span><span>Se connecter</span></button>
+        <p id="login-error" class="footnote error" role="alert"></p>
+      </form>
+    </section>
+
+    <div id="remote-ui" hidden>
+      <section class="section">
+        <h2 class="section-header">Activités</h2>
+        <div id="activities" class="card padded grid"></div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-header">Volume</h2>
+        <div class="card padded">
+          <div class="row">
+            <button class="btn icon-only" data-yamaha="volDown" aria-label="Baisser le volume"><span class="i" aria-hidden="true">volume_down</span></button>
+            <button class="btn" data-yamaha="mute"><span class="i" aria-hidden="true">volume_off</span><span>Muet</span></button>
+            <button class="btn icon-only" data-yamaha="volUp" aria-label="Monter le volume"><span class="i" aria-hidden="true">volume_up</span></button>
+          </div>
+        </div>
+        <p id="volume" class="section-footer" aria-live="polite"></p>
+      </section>
+
+      <div id="remote"></div>
+
+      <section class="section">
+        <h2 class="section-header">Journal</h2>
+        <div class="card padded">
+          <div id="log" class="log" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <button id="test" class="btn plain center"><span class="i" aria-hidden="true">network_check</span><span>Tester la connexion</span></button>
+    </div>
+  </main>
+</body>
+</html>

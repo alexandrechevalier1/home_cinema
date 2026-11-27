@@ -1,0 +1,22 @@
+# Service systemd (Raspberry Pi / Linux) : démarre le pont au boot et le relance s'il plante.
+#   sudo cp web/deploy/homecinema.service /etc/systemd/system/
+#   sudo nano /etc/systemd/system/homecinema.service   # adapter User, WorkingDirectory, HC_TOKEN
+#   sudo systemctl daemon-reload && sudo systemctl enable --now homecinema
+#   journalctl -u homecinema -f                        # voir le journal
+[Unit]
+Description=Home cinéma (pont réseau + site web)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/home_cinema/web
+Environment=PORT=8080
+# Code d'accès : OBLIGATOIRE dès que le site est joignable depuis Internet.
+Environment=HC_TOKEN=change-moi
+ExecStart=/usr/bin/node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.ts
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+{
+  "name": "homecinema-web",
+  "private": true,
+  "type": "module",
+  "description": "Pont réseau + site web du home cinéma (à faire tourner sur une machine de la maison)",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~6.0.3"
+  }
+}
