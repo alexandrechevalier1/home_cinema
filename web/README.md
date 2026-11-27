@@ -36,7 +36,9 @@ Les IP, codes de touches, stations et scénarios viennent de `../src/homecinema/
 le même fichier que l'app mobile. Une modification sert donc aux deux.
 
 Raccourcis : `…/#tv`, `#bluray`, `#cd` et `#radio` ouvrent directement la télécommande voulue,
-sans lancer le scénario.
+sans lancer le scénario. `…/#maintenance` ouvre la page Maintenance (aussi accessible par la clé
+à molette) : état de chaque appareil, projecteur, lift, écran, les 12 boutons du SL-12, ampli,
+Blu-ray et décodeur pilotés un par un.
 
 ## Installer sur un vieux téléphone Android (Termux)
 
@@ -90,4 +92,9 @@ Donne-lui une IP fixe dans la Livebox (bail DHCP statique) pour retrouver le sit
 - L'ampli n'accepte **qu'une** connexion YNCA à la fois. Le pont la partage entre tous les navigateurs
   et la ferme après 30 s d'inactivité. Pendant ce temps, l'app mobile ne peut pas commander l'ampli.
 - Le journal, le volume et le scénario en cours sont partagés en direct entre tous les navigateurs ouverts.
-- Les commandes sont limitées à une liste blanche (touches de config.ts, stations connues, boutons SL-12 de 1 à 12).
+- Les commandes sont limitées à une liste blanche (touches de config.ts, stations connues, entrées de l'ampli,
+  boutons SL-12 de 1 à 12).
+- `public/icons.woff2` ne contient que les icônes utilisées. Pour en ajouter une, retélécharger le sous-ensemble
+  avec la liste complète, triée par ordre alphabétique :
+  `https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,500,1,0&icon_names=add,album,…`
+  (le fichier woff2 est à l'adresse indiquée dans le CSS renvoyé).

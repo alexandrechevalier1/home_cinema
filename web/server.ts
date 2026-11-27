@@ -13,7 +13,10 @@ import { readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { RADIOS, SCENES, SONY, ORANGE, type SceneId, type SonyKey, type OrangeKey } from '../src/homecinema/config.ts';
+import {
+  HOSTS, INPUTS, RADIOS, SCENES, SL12, SL12_BUTTON_COUNT, SL12_LABELS, SONY, ORANGE,
+  type SceneId, type SonyKey, type OrangeKey,
+} from '../src/homecinema/config.ts';
 import { orange, sl12, sony, yamaha } from './bridge/devices.ts';
 import { errMsg, runScene, runningScene } from './bridge/scenes.ts';
 
@@ -41,17 +44,67 @@ function log(m: string) {
   broadcast('log', m);
 }
 
+/** État de l'ampli tel qu'il le renvoie (page Maintenance) */
+const amp: Partial<Record<'PWR' | 'INP' | 'VOL' | 'MUTE', string>> = {};
+
 yamaha.onUpdate((line) => {
-  const v = line.match(/^@MAIN:VOL=(.+)$/);
-  if (v) {
-    volume = v[1];
+  const m = line.match(/^@MAIN:(PWR|INP|VOL|MUTE)=(.+)$/);
+  if (!m) return;
+  const [, key, value] = m as unknown as [string, keyof typeof amp, string];
+  amp[key] = value;
+  broadcast('amp', amp);
+  if (key === 'VOL') {
+    volume = value;
     broadcast('volume', volume);
   }
 });
 
+/* ───────────── Tests des appareils (page Maintenance) ───────────── */
+
+/** ok = répond et allumé · idle = répond mais en veille (ou état incertain) · down = injoignable */
+type Health = { level: 'ok' | 'idle' | 'down'; text: string };
+const DOWN: Health = { level: 'down', text: 'Injoignable' };
+const POWER_TEXT: Record<string, string> = { On: 'Allumé', Standby: 'En veille' };
+
+const HEALTH: Record<string, () => Promise<Health>> = {
+  sl12: async () => ((await sl12.ping()) ? { level: 'ok', text: 'Répond' } : DOWN),
+  yamaha: async () => {
+    const pwr = await yamaha.ask('@MAIN:PWR');
+    if (!pwr) return DOWN;
+    // remplit le résumé de l'ampli : les réponses repartent par l'événement « amp »
+    ['@MAIN:INP=?', '@MAIN:VOL=?', '@MAIN:MUTE=?'].forEach((c) => yamaha.cmd(c).catch(() => undefined));
+    return { level: pwr === 'On' ? 'ok' : 'idle', text: POWER_TEXT[pwr] ?? pwr };
+  },
+  // le lecteur ne répond pas en veille : impossible de distinguer « en veille » de « débranché »
+  sony: async () => ((await sony.isAwake()) ? { level: 'ok', text: 'Allumé' } : { level: 'idle', text: 'Veille ou injoignable' }),
+  orange: async () => {
+    const state = await orange.status();
+    return state === 'standby' ? { level: 'idle', text: 'En veille' } : { level: 'ok', text: state === 'on' ? 'Allumé' : 'Répond' };
+  },
+};
+
+/** Ce dont la page Maintenance a besoin pour s'afficher */
+const MAINTENANCE = {
+  hosts: { sl12: HOSTS.sl12.host, yamaha: HOSTS.yamaha.host, sony: HOSTS.sony.host, orange: HOSTS.orange.host },
+  sl12: SL12,
+  sl12Labels: SL12_LABELS,
+  sl12Count: SL12_BUTTON_COUNT,
+  /** boutons SL-12 utilisés par au moins un scénario */
+  sl12Used: [...new Set(Object.values(SCENES).flatMap((s) => s.steps.flatMap((st) => (st.kind === 'sl12' ? [st.button] : []))))],
+  inputs: INPUTS,
+};
+
 /* ───────────── Commandes autorisées (liste blanche) ───────────── */
 
+const INPUT_VALUES: string[] = Object.values(INPUTS);
+
 const YAMAHA: Record<string, (arg?: string) => Promise<unknown>> = {
+  on: yamaha.on,
+  standby: yamaha.standby,
+  input: (value) => {
+    if (!value || !INPUT_VALUES.includes(value)) throw new HttpError(400, 'entrée inconnue');
+    return yamaha.input(value);
+  },
   volUp: yamaha.volUp,
   volDown: yamaha.volDown,
   mute: yamaha.muteToggle,
@@ -130,8 +183,16 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string[]) {
       radios: RADIOS,
       running: runningScene(),
       volume,
+      amp,
       history,
+      maintenance: MAINTENANCE,
     });
+  }
+
+  if (route === 'health' && req.method === 'GET') {
+    const check = arg && Object.hasOwn(HEALTH, arg) ? HEALTH[arg] : null;
+    if (!check) throw new HttpError(404, 'appareil inconnu');
+    return json(res, 200, await check().catch(() => DOWN));
   }
 
   if (route === 'events' && req.method === 'GET') {
@@ -172,19 +233,25 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string[]) {
       await fn(typeof value === 'string' ? value : undefined);
       return json(res, 200, { ok: true });
     }
-    case 'sony':
+    case 'sony': {
+      // wake : Wake-on-LAN puis Power seulement s'il dort (≈ 10 s) · off : Power seulement s'il répond
+      if (arg === 'wake' || arg === 'off') {
+        await sony[arg]();
+        return json(res, 200, { ok: true });
+      }
       if (!arg || !Object.hasOwn(SONY, arg)) throw new HttpError(400, 'touche inconnue');
       await sony.key(arg as SonyKey);
       return json(res, 200, { ok: true });
+    }
     case 'orange':
       if (!arg || !Object.hasOwn(ORANGE, arg)) throw new HttpError(400, 'touche inconnue');
       await orange.key(arg as OrangeKey);
       return json(res, 200, { ok: true });
     case 'sl12': {
       const n = Number(arg);
-      if (!Number.isInteger(n) || n < 1 || n > 12) throw new HttpError(400, 'bouton invalide');
-      await sl12.button(n);
-      return json(res, 200, { ok: true });
+      if (!Number.isInteger(n) || n < 1 || n > SL12_BUTTON_COUNT) throw new HttpError(400, 'bouton invalide');
+      // réponse brute du SL-12 (« ~01@BTN 9,11,R OK »), ou null s'il n'a rien répondu
+      return json(res, 200, { ok: true, reply: (await sl12.button(n))?.trim() ?? null });
     }
   }
   throw new HttpError(404, 'introuvable');

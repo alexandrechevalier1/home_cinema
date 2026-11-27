@@ -21,10 +21,13 @@ function h(tag, props = {}, ...children) {
 
 const icon = (name) => h('span', { class: 'i', 'aria-hidden': 'true' }, name);
 
-/** Bouton : `label` est toujours le nom accessible, même quand seule l'icône est affichée. */
-function button({ label, icon: ic, iconOnly, variant = '', extra = '', onPress }, ...children) {
+/**
+ * Bouton : `label` est toujours le nom accessible, même quand seule l'icône est affichée.
+ * `ariaLabel` le précise quand le texte visible ne suffit pas (« Descendre » → « Descendre l'écran »).
+ */
+function button({ label, ariaLabel, icon: ic, iconOnly, variant = '', extra = '', onPress }, ...children) {
   const cls = ['btn', variant, iconOnly && 'icon-only', extra].filter(Boolean).join(' ');
-  return h('button', { class: cls, 'aria-label': iconOnly ? label : null, onclick: () => { haptic(); onPress(); } },
+  return h('button', { class: cls, 'aria-label': ariaLabel ?? (iconOnly ? label : null), onclick: () => { haptic(); onPress(); } },
     ic && icon(ic), !iconOnly && h('span', {}, label), ...children);
 }
 
@@ -32,8 +35,10 @@ const haptic = () => navigator.vibrate?.(10);
 
 /* ───────────── Échanges avec le boîtier ───────────── */
 
-let state = { scenes: {}, radios: [], running: null, volume: null };
+let state = { scenes: {}, radios: [], running: null, volume: null, amp: {}, maintenance: null };
 let log = [];
+/** true une fois la configuration chargée (et le code d'accès accepté) */
+let ready = false;
 
 /* Télécommande affichée : mémorisée dans ce navigateur, ou choisie par l'adresse (…/#tv, #bluray, #cd, #radio). */
 const REMOTES = ['bluray', 'cd', 'tv', 'radio', 'appletv'];
@@ -47,7 +52,10 @@ function setRemote(r) {
   renderActivities();
 }
 
-window.addEventListener('hashchange', () => { if (hashRemote()) setRemote(hashRemote()); });
+window.addEventListener('hashchange', () => {
+  if (hashRemote()) setRemote(hashRemote());
+  route();
+});
 
 async function request(method, path, body) {
   const res = await fetch(`api/${path}`, {
@@ -142,7 +150,7 @@ function blurayRemote(full) {
     ]),
     full && row(
       ...colors.map(([label, key]) => button({ label, onPress: k(key) }, h('span', { class: 'dot', style: { background: `var(--key-${key})` } }))),
-      button({ label: '1.33', onPress: tap('sl12/4') }),
+      button({ label: '1.33', onPress: tap(`sl12/${state.maintenance.sl12.format133}`) }),
     ),
     full && row(
       button({ label: 'Retour rapide', icon: 'fast_rewind', iconOnly: true, onPress: k('rewind') }),
@@ -182,7 +190,7 @@ function radioRemote() {
       h('div', { class: 'card' }, ...state.radios.map((r) => {
         const detail = `${r.freq.replace('.', ',')} MHz`;
         return h('button', { class: 'list-row', 'aria-label': `${r.name}, ${detail}`, onclick: () => { haptic(); tap('yamaha/fm', { value: r.freq })(); } },
-          h('span', { class: 'list-row-inner' }, h('span', {}, r.name), h('span', {}, detail)));
+          h('span', { class: 'list-row-inner' }, h('span', { class: 'list-row-title' }, r.name), h('span', { class: 'list-row-detail' }, detail)));
       })),
     ),
   ];
@@ -198,6 +206,268 @@ function renderRemote() {
       'Utilise la télécommande de l\'Apple TV (ou l\'app Apple TV Remote de l\'iPhone).')));
   } else el.replaceChildren();
 }
+
+/* ───────────── Page Maintenance (même contenu que MaintenanceScreen.tsx) ───────────── */
+
+const DEVICES = [
+  { id: 'sl12', name: 'Kramer SL-12' },
+  { id: 'yamaha', name: 'Ampli Yamaha' },
+  { id: 'sony', name: 'Lecteur Blu-ray Sony' },
+  { id: 'orange', name: 'Décodeur Orange' },
+];
+const AMP_INPUTS = [
+  { key: 'bluray', label: 'Blu-ray', icon: 'album' },
+  { key: 'appletv', label: 'Apple TV', icon: 'connected_tv' },
+  { key: 'tv', label: 'TV', icon: 'tv' },
+  { key: 'tuner', label: 'Tuner FM', icon: 'radio' },
+];
+const POWER_TEXT = { On: 'Allumé', Standby: 'En veille' };
+
+/** Éléments de la page qui changent (construits une fois, mis à jour ensuite) */
+let maint = null;
+let mlog = [];
+
+/** Rôle supposé d'un bouton SL-12 : « ? » s'il sert dans un scénario sans rôle connu, « — » s'il ne sert nulle part */
+function sl12Role(n) {
+  const m = state.maintenance;
+  const action = Object.keys(m.sl12).find((a) => m.sl12[a] === n);
+  return action ? m.sl12Labels[action] : m.sl12Used.includes(n) ? '?' : '—';
+}
+
+function ampSummary(a) {
+  if (!a.PWR) return '';
+  const input = AMP_INPUTS.find((i) => state.maintenance.inputs[i.key] === a.INP);
+  return [
+    POWER_TEXT[a.PWR] ?? a.PWR,
+    a.INP && `Entrée ${input ? `${input.label} (${a.INP})` : a.INP}`,
+    a.VOL && `${a.VOL.replace('.', ',')} dB`,
+    a.MUTE === 'On' && 'muet',
+  ].filter(Boolean).join(' · ');
+}
+
+function mpush(m) {
+  mlog = [m, ...mlog].slice(0, 12);
+  renderMlog();
+}
+
+function renderMlog() {
+  maint.log.replaceChildren(...(mlog.length
+    ? mlog.map((l) => h('p', {}, l))
+    : [h('p', { style: { fontSize: '15px', color: 'var(--secondary)' } }, 'Aucune commande pour l’instant.')]));
+}
+
+/** Teste un appareil et met à jour sa ligne */
+async function check(id) {
+  setHealth(id, { level: 'checking', text: 'Test…' });
+  try {
+    setHealth(id, await request('GET', `health/${id}`));
+  } catch (e) {
+    setHealth(id, { level: 'down', text: e.status ? e.message : 'Boîtier injoignable' });
+  }
+}
+
+function setHealth(id, { level, text }) {
+  const s = maint.status[id];
+  s.icon.replaceChildren(h('span', { class: level === 'checking' ? 'spinner' : `dot ${level}` }));
+  s.detail.textContent = text;
+  s.detail.classList.toggle('down', level === 'down');
+  s.line.setAttribute('aria-label', `${s.name}, ${text}`);
+}
+
+/**
+ * Envoie une commande : sablier sur son bouton, réponse au journal, puis nouveau test de
+ * l'appareil (après `delayMs`, le temps qu'il change d'état).
+ */
+async function act(btn, label, path, { body, after, delayMs = 0 } = {}) {
+  btn.classList.add('loading');
+  btn.setAttribute('aria-busy', 'true');
+  try {
+    const r = await request('POST', path, body);
+    mpush(label + ('reply' in r ? (r.reply ? ` → ${r.reply}` : ' : pas de réponse') : ' ✓'));
+  } catch (e) {
+    mpush(`${label} ✗ ${e.message}`);
+  } finally {
+    btn.classList.remove('loading');
+    btn.removeAttribute('aria-busy');
+    if (after) setTimeout(() => check(after), delayMs);
+  }
+}
+
+function actionButton(props, label, path, opts, ...children) {
+  const b = button({ ...props, onPress: () => act(b, label, path, opts) }, ...children);
+  return b;
+}
+
+/** Appui répété (volume) : rien au journal sauf en cas d'erreur */
+const mtap = (label, path) => () => {
+  request('POST', path).catch((e) => mpush(`${label} ✗ ${e.message}`));
+};
+
+function setSelected(b, on) {
+  b.classList.toggle('selected', on);
+  b.setAttribute('aria-pressed', String(on));
+}
+
+function renderAmp() {
+  if (!maint) return;
+  const a = state.amp;
+  for (const [pwr, b] of Object.entries(maint.power)) setSelected(b, a.PWR === pwr);
+  for (const [inp, b] of Object.entries(maint.inputs)) setSelected(b, a.INP === inp);
+  setSelected(maint.mute, a.MUTE === 'On');
+  maint.ampFooter.textContent = ampSummary(a);
+}
+
+function msection(title, footer, ...children) {
+  return h('section', { class: 'section' },
+    h('h2', { class: 'section-header' }, title),
+    h('div', { class: 'card padded' }, ...children),
+    footer && (typeof footer === 'string' ? h('p', { class: 'section-footer' }, footer) : footer));
+}
+
+function buildMaintenance() {
+  const m = state.maintenance;
+  const refs = { status: {}, power: {}, inputs: {} };
+
+  const slButton = (n, props, ...children) =>
+    actionButton(props, `SL-12 bouton ${n} (${sl12Role(n)})`, `sl12/${n}`, {}, ...children);
+  const sl = (action, props) => slButton(m.sl12[action], props);
+
+  const title = h('h1', { class: 'large-title', tabindex: '-1' }, 'Maintenance');
+  refs.title = title;
+
+  const statusRows = DEVICES.map(({ id, name }) => {
+    const icon = h('span', { class: 'status-icon', 'aria-hidden': 'true' });
+    const detail = h('span', { class: 'list-row-detail' });
+    const line = h('button', { class: 'list-row', title: 'Tester à nouveau', onclick: () => { haptic(); check(id); } },
+      h('span', { class: 'list-row-inner' },
+        icon,
+        h('span', { class: 'list-row-title' }, h('span', { class: 'block' }, name), h('span', { class: 'block footnote secondary' }, m.hosts[id])),
+        detail));
+    refs.status[id] = { line, icon, detail, name };
+    return line;
+  });
+
+  refs.power.On = actionButton({ label: 'Allumer', ariaLabel: 'Allumer l’ampli', icon: 'power_settings_new' }, 'Ampli : allumer', 'yamaha/on', { after: 'yamaha' });
+  refs.power.Standby = actionButton({ label: 'Veille', ariaLabel: 'Mettre l’ampli en veille', icon: 'bedtime' }, 'Ampli : veille', 'yamaha/standby', { after: 'yamaha' });
+  for (const i of AMP_INPUTS) {
+    const value = m.inputs[i.key];
+    refs.inputs[value] = actionButton({ label: i.label, icon: i.icon }, `Ampli : entrée ${value}`, 'yamaha/input', { body: { value } });
+  }
+  refs.mute = button({ label: 'Muet', icon: 'volume_off', onPress: mtap('Ampli : muet', 'yamaha/mute') });
+  refs.ampFooter = h('p', { class: 'section-footer', 'aria-live': 'polite' });
+  refs.log = h('div', { class: 'log', 'aria-live': 'polite' });
+  const inputs = Object.values(refs.inputs);
+
+  $('maintenance-ui').replaceChildren(
+    h('header', { class: 'page-header' },
+      button({ label: 'Home cinéma', icon: 'arrow_back', variant: 'plain', extra: 'back', onPress: closeMaintenance }),
+      title,
+      h('p', { class: 'subheadline secondary' }, 'Commandes directes, appareil par appareil, sans lancer de scénario.')),
+
+    h('section', { class: 'section' },
+      h('h2', { class: 'section-header' }, 'État des appareils'),
+      h('div', { class: 'card' }, ...statusRows),
+      h('p', { class: 'section-footer' }, 'Touche un appareil pour le tester à nouveau.')),
+
+    msection('Projecteur',
+      `Boutons SL-12 : allumer ${m.sl12.projectorOn}, éteindre ${m.sl12.projectorOff}, descendre ${m.sl12.liftDown}, monter ${m.sl12.liftUp}, format 1.33 ${m.sl12.format133}.`,
+      row(
+        sl('liftDown', { label: 'Descendre', ariaLabel: 'Descendre le projecteur', icon: 'vertical_align_bottom', variant: 'vertical' }),
+        sl('liftUp', { label: 'Monter', ariaLabel: 'Monter le projecteur', icon: 'vertical_align_top', variant: 'vertical' }),
+      ),
+      row(
+        sl('projectorOn', { label: 'Allumer', ariaLabel: 'Allumer le projecteur', icon: 'power_settings_new' }),
+        sl('projectorOff', { label: 'Éteindre', ariaLabel: 'Éteindre le projecteur', icon: 'power_settings_new' }),
+      ),
+      row(sl('format133', { label: 'Format 1.33', icon: 'aspect_ratio' })),
+    ),
+
+    msection('Écran', `Boutons SL-12 : descendre ${m.sl12.screenDown}, monter ${m.sl12.screenUp}.`,
+      row(
+        sl('screenDown', { label: 'Descendre', ariaLabel: 'Descendre l’écran', icon: 'vertical_align_bottom', variant: 'vertical' }),
+        sl('screenUp', { label: 'Monter', ariaLabel: 'Monter l’écran', icon: 'vertical_align_top', variant: 'vertical' }),
+      ),
+    ),
+
+    msection('Boutons SL-12',
+      'Rôles déduits des scénarios K-Touch, pas encore vérifiés (? : utilisé par un scénario, rôle inconnu ; — : utilisé nulle part). Appuie sur chaque bouton, regarde ce qui bouge, puis corrige SL12 dans config.ts.',
+      h('div', { class: 'keys' }, ...Array.from({ length: m.sl12Count }, (_, i) => i + 1).map((n) =>
+        slButton(n, { label: String(n), variant: 'vertical', extra: 'key' }, h('span', { class: 'footnote secondary' }, sl12Role(n))))),
+    ),
+
+    msection('Ampli Yamaha', refs.ampFooter,
+      row(refs.power.On, refs.power.Standby),
+      row(inputs[0], inputs[1]),
+      row(inputs[2], inputs[3]),
+      row(
+        button({ label: 'Baisser le volume', icon: 'volume_down', iconOnly: true, onPress: mtap('Ampli : volume −', 'yamaha/volDown') }),
+        refs.mute,
+        button({ label: 'Monter le volume', icon: 'volume_up', iconOnly: true, onPress: mtap('Ampli : volume +', 'yamaha/volUp') }),
+      ),
+    ),
+
+    msection('Lecteur Blu-ray Sony',
+      'Allumer : Wake-on-LAN puis Power, seulement s’il dort (≈ 10 s). Éteindre : Power seulement s’il répond. Power : envoie la touche sans condition (bascule).',
+      row(
+        actionButton({ label: 'Allumer', ariaLabel: 'Allumer le Blu-ray', icon: 'power_settings_new' }, 'Blu-ray : allumer', 'sony/wake', { after: 'sony' }),
+        actionButton({ label: 'Éteindre', ariaLabel: 'Éteindre le Blu-ray', icon: 'power_settings_new' }, 'Blu-ray : éteindre', 'sony/off', { after: 'sony', delayMs: 5000 }),
+      ),
+      row(actionButton({ label: 'Power', ariaLabel: 'Power du Blu-ray, bascule marche / veille', icon: 'power_settings_new' }, 'Blu-ray : Power', 'sony/power', { after: 'sony', delayMs: 5000 })),
+    ),
+
+    msection('Décodeur TV Orange', 'Code 116 : standard chez Orange, mais pas relevé dans K-Touch.',
+      row(actionButton({ label: 'Marche / veille', ariaLabel: 'Marche / veille du décodeur', icon: 'power_settings_new' }, 'Décodeur : marche / veille', 'orange/power', { after: 'orange', delayMs: 3000 })),
+    ),
+
+    h('section', { class: 'section' },
+      h('h2', { class: 'section-header' }, 'Journal'),
+      h('div', { class: 'card padded' }, refs.log)),
+  );
+
+  maint = refs;
+  renderMlog();
+}
+
+/* ───────────── Navigation : accueil ↔ Maintenance (…/#maintenance) ───────────── */
+
+const isMaintenance = () => location.hash === '#maintenance';
+let cameFromHome = false;
+let homeScroll = 0;
+
+/** Affiche la page voulue par l'adresse ; les effets d'ouverture / fermeture seulement si elle change. */
+function route() {
+  if (!ready) return;
+  const m = isMaintenance();
+  const changed = m === $('maintenance-ui').hidden;
+  if (m && changed) homeScroll = window.scrollY;
+  $('home-header').hidden = m;
+  $('remote-ui').hidden = m;
+  $('maintenance-ui').hidden = !m;
+  document.title = m ? 'Maintenance · Home cinéma' : 'Home cinéma';
+  if (!changed) return;
+  if (m) {
+    window.scrollTo(0, 0);
+    maint.title.focus();
+    DEVICES.forEach((d) => check(d.id));
+    renderAmp();
+  } else {
+    cameFromHome = false;
+    window.scrollTo(0, homeScroll);
+    $('open-maintenance').focus();
+  }
+}
+
+function closeMaintenance() {
+  if (cameFromHome) return history.back(); // le bouton Retour du téléphone fait la même chose
+  history.replaceState(null, '', location.pathname + location.search);
+  route();
+}
+
+$('open-maintenance').addEventListener('click', () => {
+  haptic();
+  cameFromHome = true;
+  location.hash = 'maintenance';
+});
 
 /* ───────────── Actions ───────────── */
 
@@ -227,7 +497,10 @@ $('test').addEventListener('click', () => {
 /* ───────────── Code d'accès ───────────── */
 
 function showLogin() {
+  ready = false;
   $('remote-ui').hidden = true;
+  $('maintenance-ui').hidden = true;
+  $('home-header').hidden = false;
   $('login').hidden = false;
   $('offline').hidden = true;
   $('app').setAttribute('aria-busy', 'false');
@@ -264,19 +537,27 @@ function connectEvents() {
   events.addEventListener('log', (e) => pushLog(JSON.parse(e.data)));
   events.addEventListener('volume', (e) => { state.volume = JSON.parse(e.data); renderVolume(); });
   events.addEventListener('running', (e) => { state.running = JSON.parse(e.data); renderActivities(); });
+  events.addEventListener('amp', (e) => { state.amp = JSON.parse(e.data); renderAmp(); });
 }
 
 async function init() {
   try {
     const cfg = await request('GET', 'config');
-    state = { scenes: cfg.scenes, radios: cfg.radios, running: cfg.running, volume: cfg.volume };
+    state = {
+      scenes: cfg.scenes, radios: cfg.radios, running: cfg.running, volume: cfg.volume,
+      amp: cfg.amp, maintenance: cfg.maintenance,
+    };
     log = cfg.history.slice(0, 6);
-    $('remote-ui').hidden = false;
+    if (!maint) buildMaintenance();
+    ready = true;
+    $('open-maintenance').disabled = false;
     $('app').setAttribute('aria-busy', 'false');
     renderActivities();
     renderVolume();
     renderRemote();
     renderLog();
+    renderAmp();
+    route();
     connectEvents();
   } catch (e) {
     if (e.status === 401) return; // le formulaire de code est affiché
@@ -287,7 +568,7 @@ async function init() {
 
 // Revenir sur l'onglet : on resynchronise (le navigateur a pu couper le flux en arrière-plan)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !$('remote-ui').hidden && events?.readyState !== EventSource.OPEN) init();
+  if (document.visibilityState === 'visible' && ready && events?.readyState !== EventSource.OPEN) init();
 });
 
 init();

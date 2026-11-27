@@ -19,8 +19,11 @@
 </head>
 <body>
   <main id="app" class="content" aria-busy="true">
-    <header class="header">
+    <header id="home-header" class="header">
       <h1 class="large-title">Home cinéma</h1>
+      <button id="open-maintenance" class="btn round" aria-label="Maintenance" title="Maintenance" disabled>
+        <span class="i" aria-hidden="true">build</span>
+      </button>
       <button id="off" class="btn tinted destructive round" aria-label="Tout éteindre" disabled>
         <span class="i" aria-hidden="true">power_settings_new</span>
       </button>
@@ -67,6 +70,9 @@
 
       <button id="test" class="btn plain center"><span class="i" aria-hidden="true">network_check</span><span>Tester la connexion</span></button>
     </div>
+
+    <!-- Page Maintenance (…/#maintenance), construite par app.js -->
+    <div id="maintenance-ui" hidden></div>
   </main>
 </body>
 </html>
